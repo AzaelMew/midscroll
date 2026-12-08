@@ -3,7 +3,7 @@ pkgver=1.15
 pkgrel=8
 pkgdesc="Windows-style middle-button drag autoscroll (kernel-level, works on Wayland and X11)"
 arch=('any')
-url="https://github.com/gnhen/midscroll"
+url="https://github.com/AzaelMew/midscroll"
 license=('Unlicense')
 depends=('python' 'python-evdev' 'python-gobject' 'python-cairo' 'gtk4'
          'gtk4-layer-shell' 'librsvg' 'polkit')

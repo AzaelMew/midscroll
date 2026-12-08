@@ -2,6 +2,26 @@
 
 Windows-style middle-button drag autoscroll for Linux.
 
+> **This is a fork of [gnhen/midscroll](https://github.com/gnhen/midscroll).**
+> What it adds, all as `/etc/midscroll.conf` options:
+>
+> - `CLICK_TO_LOCK`: hold and drag scrolls until you let go, and a plain
+>   middle click locks autoscroll on until the next click.
+> - `SCROLL_CURSOR`: the ghost is your cursor theme's scroll cursor
+>   (all-scroll, then ns-resize or ew-resize), like Chromium's autoscroll.
+> - `SHOW_BADGE`: turn the anchor badge off.
+> - Each scroll locks to the first axis it moves on (up/down or left/right).
+> - The ghost moves through your mouse's own libinput acceleration (read
+>   from KWin per device), and stops at the screen edge, so it tracks like
+>   the real cursor.
+> - The release snap goes through a 1:1 `midscroll-warp` pointer, so the
+>   cursor lands on the ghost instead of overshooting through acceleration.
+> - The overlay uses the `dock` layer-shell namespace, so KWin doesn't play
+>   its window open/close animation on it.
+> - The Arch package keeps `/etc/midscroll.conf` across upgrades.
+>
+> Tested on KDE Plasma 6.8 (Wayland) only.
+
 Hold the middle mouse button and drag. The page scrolls in that direction,
 faster the farther you drag from where you pressed, like Windows 10/11.
 Release to stop. A quick middle click without dragging still works as a
