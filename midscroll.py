@@ -33,7 +33,10 @@ TOGGLE_MODE = False       # True: click to start/stop instead of hold-and-drag
 CLICK_TO_LOCK = False     # True (with TOGGLE_MODE off): hold-and-drag scrolls
                           #   until release, a plain middle click locks
                           #   autoscroll on until the next click
-SHOW_BADGE = True         # False: the helper draws nothing while scrolling
+SHOW_BADGE = True         # False: no badge at the anchor while scrolling
+SCROLL_CURSOR = False     # True: the ghost is the theme's scroll cursor
+                          #   (all-scroll / ns-resize / ew-resize), like
+                          #   Chromium's own autoscroll, in hold and lock
 DESKTOP_SCROLL = False    # True: also autoscroll over the desktop and panels
 GHOST_CURSOR = True       # True: helper draws a cursor at the dragged point
 GHOST_SCALE = 1.0         # ghost travel per unit of mouse motion
@@ -94,7 +97,7 @@ FLOAT_KEYS = {"DEADZONE_PX", "TICK_HZ", "SPEED_MULT", "SPEED_EXP",
               "MAX_PX_PER_SEC", "PX_PER_NOTCH", "MAX_DRAG_PX", "GHOST_SCALE"}
 BOOL_KEYS = {"NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
              "SNAP_CURSOR_ON_RELEASE", "ALLOW_KEYBOARDS", "CLICK_TO_LOCK",
-             "SHOW_BADGE"}
+             "SHOW_BADGE", "SCROLL_CURSOR"}
 DEVICE_KEYS = {"EXTRA_DEVICES", "IGNORE_DEVICES"}
 # Zero would divide by zero (TICK_HZ, PX_PER_NOTCH) or make the daemon
 # silently never scroll; only the dead zone may be zero.
@@ -498,10 +501,13 @@ class Notifier:
             return
         self.msg = msg
         self.last_pos = None  # each drag re-sends its position
+        self.last_shape = None
         if active:
             # Re-checked per drag: sessions switch while we run.
             self.active_uids = frozenset(
                 u for u in set(self.writers.values()) if _uid_is_active(u))
+            # Before "1", so the badge is decided before anything shows.
+            self._broadcast(b"badge %d\n" % int(SHOW_BADGE))
         self._broadcast(msg)
 
     def heartbeat(self):
@@ -522,6 +528,13 @@ class Notifier:
             return
         self.last_pos = p
         self._broadcast(b"pos %d %d\n" % p, active_only=True)
+
+    def shape(self, name):
+        """Which scroll cursor the ghost shows: all, ns or ew."""
+        if self.msg != b"1\n" or name == getattr(self, "last_shape", None):
+            return
+        self.last_shape = name
+        self._broadcast(b"shape %s\n" % name.encode(), active_only=True)
 
     def ghost(self, visible):
         if visible == self.ghost_visible:
@@ -623,6 +636,22 @@ def _finish_release(st, ui, notifier):
     return was_click
 
 
+def _anchors_toggle():
+    """Whether a locked scroll pins the pointer and shows the ghost too."""
+    return GHOST_CURSOR and SCROLL_CURSOR
+
+
+def _shape(st):
+    """Chromium's autoscroll cursor for the current offset."""
+    out_v = abs(st.dy) > DEADZONE_PX
+    out_h = abs(st.dx) > DEADZONE_PX
+    if out_v and not out_h:
+        return "ns"
+    if out_h and not out_v:
+        return "ew"
+    return "all"
+
+
 def _is_button(code):
     """True for a mouse button code (BTN_LEFT/RIGHT/MIDDLE/SIDE/...)."""
     return e.BTN_MOUSE <= code < e.BTN_JOYSTICK
@@ -665,8 +694,7 @@ async def ticker(states, notifier, focus):
                 tick(st, dt, focus)
             except Exception as err:  # one bad tick must not kill the loop
                 log.error("tick error: %r", err)
-        notifier.set(SHOW_BADGE
-                     and any(st.scrolling for st in states.values()))
+        notifier.set(any(st.scrolling for st in states.values()))
         if now - last_beat >= 1.0:
             last_beat = now
             notifier.heartbeat()
@@ -674,12 +702,15 @@ async def ticker(states, notifier, focus):
             last_ghost = now
             # Only an anchored drag has a ghost: in toggle mode the real
             # cursor moves, so there is nothing to stand in for it.
-            dragging = [s for s in states.values() if s.active]
+            dragging = [s for s in states.values()
+                        if s.active or (s.toggled and _anchors_toggle())]
             # One overlay cannot faithfully represent two independent
             # anchored pointers, so hide the ghost rather than showing the
             # wrong device's position.
             if len(dragging) == 1:
                 dragging = dragging[0]
+                if SCROLL_CURSOR:
+                    notifier.shape(_shape(dragging))
                 notifier.ghost(True)
                 notifier.pos(dragging.dx * GHOST_SCALE,
                              dragging.dy * GHOST_SCALE)
@@ -812,7 +843,7 @@ def phys_roundtrips():
         probe.close()
 
 
-def _toggle_key(ev, st, ui, focus):
+def _toggle_key(ev, st, ui, focus, notifier=None):
     """Handle a mouse-button event in toggle mode.
 
     Windows-Explorer style: a middle click starts autoscroll, then any
@@ -830,8 +861,15 @@ def _toggle_key(ev, st, ui, focus):
         # click doesn't also land in whatever is under the cursor.
         if ev.value == 1:
             log.debug("toggle scroll stopped")
+            dx, dy = st.dx, st.dy
             st.reset()
             st.eat_release = code
+            if _anchors_toggle():
+                if SNAP_CURSOR_ON_RELEASE:
+                    _snap_cursor(ui, int(dx * GHOST_SCALE),
+                                 int(dy * GHOST_SCALE))
+                if notifier is not None:
+                    notifier.ghost(False)
         return True
     # Idle: only the middle button starts autoscroll.
     if code == e.BTN_MIDDLE:
@@ -894,7 +932,7 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                       and (st.toggled or st.eat_release is not None))
             if ((TOGGLE_MODE or locked)
                     and ev.type == e.EV_KEY and _is_button(ev.code)):
-                if _toggle_key(ev, st, ui, focus):
+                if _toggle_key(ev, st, ui, focus, notifier):
                     continue
                 # An unrelated button while idle: fall through and forward it.
             elif ev.type == e.EV_KEY and ev.code == e.BTN_MIDDLE:
@@ -927,9 +965,16 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                 if st.toggled:
                     # Toggle mode: track distance from the origin but let the
                     # motion through, so the cursor follows the hand like
-                    # Windows autoscroll.
+                    # Windows autoscroll. With the scroll cursor on, the
+                    # pointer stays pinned like a hold-drag and the ghost
+                    # follows the hand instead.
                     _accumulate(st, ev)
-                    ui.write(ev.type, ev.code, ev.value)
+                    if _anchors_toggle():
+                        notifier.ghost(True)
+                        notifier.pos(st.dx * GHOST_SCALE,
+                                     st.dy * GHOST_SCALE)
+                    else:
+                        ui.write(ev.type, ev.code, ev.value)
                     continue
                 if st.pending or st.active:
                     # Hold-drag: swallow cursor motion so the pointer stays

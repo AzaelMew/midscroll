@@ -59,6 +59,9 @@ BOOLS = [
      "plain middle click locks autoscroll on until the next click."),
     ("SHOW_BADGE", "Autoscroll badge",
      "Draw the autoscroll badge at the anchor point while scrolling."),
+    ("SCROLL_CURSOR", "Scroll cursor",
+     "Draw the ghost as your cursor theme's scroll cursor, like "
+     "Chromium's own autoscroll, in hold and lock modes."),
     ("NATURAL", "Natural scrolling", "Invert the scroll direction."),
     ("GHOST_CURSOR", "Ghost cursor",
      "While you drag, draw a cursor that follows your hand from the "
@@ -78,6 +81,7 @@ DEFAULTS = {
     "TICK_HZ": 90.0, "GHOST_SCALE": 1.0, "NATURAL": False,
     "TOGGLE_MODE": False, "DESKTOP_SCROLL": False, "GHOST_CURSOR": True,
     "SNAP_CURSOR_ON_RELEASE": True, "CLICK_TO_LOCK": False, "SHOW_BADGE": True,
+    "SCROLL_CURSOR": False,
     "BLACKLIST": "freecad, orcaslicer, minecraft",
     "EXTRA_DEVICES": "", "IGNORE_DEVICES": "",
     # Not settable here: only a root edit of the config turns it on.

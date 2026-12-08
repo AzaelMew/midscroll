@@ -81,6 +81,13 @@ MAX_OFFSET = 100000  # ignore an implausible position line
 CURSOR_DIRS = ("~/.local/share/icons", "~/.icons", "/usr/share/icons",
                "/usr/local/share/icons", "/usr/share/pixmaps")
 CURSOR_NAMES = ("default", "left_ptr", "arrow", "top_left_arrow")
+# The theme's own scroll cursors, which Chromium's autoscroll shows too:
+# "all" inside the dead zone, "ns"/"ew" once it scrolls along one axis.
+SHAPE_NAMES = {
+    "all": ("all-scroll", "fleur", "size_all"),
+    "ns": ("ns-resize", "size_ver", "sb_v_double_arrow", "v_double_arrow"),
+    "ew": ("ew-resize", "size_hor", "sb_h_double_arrow", "h_double_arrow"),
+}
 DEFAULT_CURSOR_SIZE = 24
 XCURSOR_IMAGE = 0xfffd0002  # chunk type for an image, in an Xcursor file
 MAX_CURSOR_PX = 256         # sanity bound on an image we will map
@@ -128,7 +135,7 @@ def cursor_size():
     return DEFAULT_CURSOR_SIZE
 
 
-def find_cursor_file(theme, seen=None):
+def find_cursor_file(theme, seen=None, names=CURSOR_NAMES):
     """Path to a theme's pointer cursor, following Inherits= if needed."""
     seen = seen if seen is not None else set()
     if not theme or theme in seen or len(seen) > 8:
@@ -137,7 +144,7 @@ def find_cursor_file(theme, seen=None):
     inherits = []
     for directory in CURSOR_DIRS:
         base = os.path.join(os.path.expanduser(directory), theme)
-        for name in CURSOR_NAMES:
+        for name in names:
             path = os.path.join(base, "cursors", name)
             if os.path.isfile(path):
                 return path
@@ -151,7 +158,7 @@ def find_cursor_file(theme, seen=None):
         except OSError:
             pass
     for parent in inherits:
-        path = find_cursor_file(parent, seen)
+        path = find_cursor_file(parent, seen, names)
         if path:
             return path
     return None
@@ -252,14 +259,14 @@ def report_focus(sock, stop):
 
 
 if WAYLAND:
-    def load_theme_cursor():
+    def load_theme_cursor(names=CURSOR_NAMES):
         """Your own pointer image as (surface, xhot, yhot), or None.
 
         The ghost should look like the cursor you already have, so it is
         read straight out of the active Xcursor theme - the same file the
         compositor draws from - rather than approximated.
         """
-        path = find_cursor_file(cursor_theme_name())
+        path = find_cursor_file(cursor_theme_name(), names=names)
         if not path:
             return None
         image = read_xcursor(path, cursor_size())
@@ -294,17 +301,17 @@ if WAYLAND:
         cr.set_line_width(1.5)
         cr.stroke()
 
-    def make_ghost_drawer(cursor):
+    def make_ghost_drawer(cursor, alpha=GHOST_ALPHA):
         """Draw function for the ghost: your own pointer if we have it."""
         def draw(_area, cr, width, height, *_data):
             if cursor is None:
                 draw_fallback_ghost(cr, width, height)
                 return
             cr.set_source_surface(cursor[0], 0, 0)
-            # Slightly see-through: it is a copy of your cursor, and it
-            # should be readable as one rather than mistaken for the real
-            # pointer, which is parked back at the badge.
-            cr.paint_with_alpha(GHOST_ALPHA)
+            # The arrow copy is slightly see-through so it reads as a copy
+            # of the real pointer, parked back at the anchor. Scroll
+            # cursors are drawn solid, as the app's own autoscroll would.
+            cr.paint_with_alpha(alpha)
         return draw
 
     class Overlay:
@@ -338,6 +345,9 @@ if WAYLAND:
             self.cursor = None
             self.cursor_signature = None
             self.ghost_visible = True
+            self.badge_enabled = True
+            self.shape = None      # None: arrow, else a SHAPE_NAMES key
+            self.shapes = {}       # shape -> loaded cursor (or None)
             self.fixed = Gtk.Fixed()
             self.fixed.put(self.badge, 0, 0)
             self.fixed.put(self.ghost, 0, 0)
@@ -380,8 +390,25 @@ if WAYLAND:
             signature = self._cursor_signature()
             if signature == self.cursor_signature:
                 return
-            cursor = load_theme_cursor()
             self.cursor_signature = signature
+            self.shapes = {}
+            self._apply_cursor()
+
+        def _apply_cursor(self):
+            """Point the ghost at the arrow or the current scroll shape."""
+            alpha = GHOST_ALPHA
+            cursor = None
+            if self.shape in SHAPE_NAMES:
+                if self.shape not in self.shapes:
+                    self.shapes[self.shape] = load_theme_cursor(
+                        SHAPE_NAMES[self.shape])
+                cursor = self.shapes[self.shape]
+                alpha = 1.0
+            if cursor is None:
+                if "arrow" not in self.shapes:
+                    self.shapes["arrow"] = load_theme_cursor()
+                cursor = self.shapes["arrow"]
+                alpha = GHOST_ALPHA
             self.cursor = cursor
             if cursor is None:
                 self.hotspot = (1, 1)
@@ -390,7 +417,23 @@ if WAYLAND:
                 self.hotspot = (cursor[1], cursor[2])
                 self.ghost.set_size_request(cursor[0].get_width(),
                                             cursor[0].get_height())
-            self.ghost.set_draw_func(make_ghost_drawer(cursor))
+            self.ghost.set_draw_func(make_ghost_drawer(cursor, alpha))
+            self.ghost.queue_draw()
+            if self.active and self.anchor is not None:
+                self._layout()
+
+        def set_shape(self, shape):
+            """Draw the ghost as the theme's scroll cursor for `shape`."""
+            shape = shape if shape in SHAPE_NAMES else None
+            if shape == self.shape:
+                return
+            self.shape = shape
+            self._apply_cursor()
+
+        def set_badge(self, enabled):
+            self.badge_enabled = enabled
+            if self.active and self.anchor is not None:
+                self._layout()
 
         def _make_click_through(self, *_):
             surface = self.win.get_surface()
@@ -427,6 +470,7 @@ if WAYLAND:
                 self.win.set_visible(False)
                 self.anchor = None
                 self.offset = (0, 0)
+                self.set_shape(None)
                 return
             self._refresh_cursor()
             # The pointer is pinned for the whole drag, so one query does.
@@ -500,9 +544,11 @@ if WAYLAND:
             else:
                 bx, by = ax, ay
             self.badge.set_visible(
-                self.geo is None
-                or (self.geo.x <= ax < self.geo.x + self.geo.width
-                    and self.geo.y <= ay < self.geo.y + self.geo.height))
+                self.badge_enabled
+                and (self.geo is None
+                     or (self.geo.x <= ax < self.geo.x + self.geo.width
+                         and self.geo.y <= ay
+                         < self.geo.y + self.geo.height)))
             # Place the image by its hotspot, the way the compositor
             # places the real one, so the ghost points at the same pixel.
             self.fixed.move(self.badge, bx - BADGE_PX // 2,
@@ -560,6 +606,10 @@ def handle_line(overlay, text):
             overlay.set_offset(dx, dy)
     elif text.startswith("ghost "):
         overlay.set_ghost_visible(text == "ghost 1")
+    elif text.startswith("shape "):
+        overlay.set_shape(text[6:])
+    elif text.startswith("badge "):
+        overlay.set_badge(text == "badge 1")
 
 
 def watch_socket(overlay):

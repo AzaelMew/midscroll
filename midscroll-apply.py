@@ -50,7 +50,8 @@ FLOATS = {
     "GHOST_SCALE": True,
 }
 BOOLS = ("NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
-         "SNAP_CURSOR_ON_RELEASE", "CLICK_TO_LOCK", "SHOW_BADGE")
+         "SNAP_CURSOR_ON_RELEASE", "CLICK_TO_LOCK", "SHOW_BADGE",
+         "SCROLL_CURSOR")
 DEVICES = ("EXTRA_DEVICES", "IGNORE_DEVICES")
 KEYS = tuple(FLOATS) + BOOLS + DEVICES + ("BLACKLIST",)
 
@@ -61,6 +62,7 @@ DEFAULTS = {
     "TICK_HZ": 90.0, "GHOST_SCALE": 1.0, "NATURAL": False,
     "TOGGLE_MODE": False, "DESKTOP_SCROLL": False, "GHOST_CURSOR": True,
     "SNAP_CURSOR_ON_RELEASE": True, "CLICK_TO_LOCK": False, "SHOW_BADGE": True,
+    "SCROLL_CURSOR": False,
     "BLACKLIST": "freecad, orcaslicer, minecraft",
     "EXTRA_DEVICES": "", "IGNORE_DEVICES": "",
 }
@@ -91,6 +93,10 @@ CLICK_TO_LOCK = {CLICK_TO_LOCK}
 
 # Draw the autoscroll badge at the anchor while scrolling.
 SHOW_BADGE = {SHOW_BADGE}
+
+# Draw the ghost as your cursor theme's scroll cursor (4-way, then up/down
+# or left/right), like Chromium's own autoscroll, in hold and lock modes.
+SCROLL_CURSOR = {SCROLL_CURSOR}
 
 # Autoscroll over the desktop and panels too. Off by default, so a middle-drag
 # on the desktop/taskbar (plasmashell, xfdesktop, waybar, ...) is left alone.
@@ -235,6 +241,7 @@ def main(argv):
         SNAP_CURSOR_ON_RELEASE="true" if values["SNAP_CURSOR_ON_RELEASE"] else "false",
         CLICK_TO_LOCK="true" if values["CLICK_TO_LOCK"] else "false",
         SHOW_BADGE="true" if values["SHOW_BADGE"] else "false",
+        SCROLL_CURSOR="true" if values["SCROLL_CURSOR"] else "false",
         BLACKLIST=values["BLACKLIST"],
         EXTRA_DEVICES=values["EXTRA_DEVICES"],
         IGNORE_DEVICES=values["IGNORE_DEVICES"],
