@@ -557,6 +557,48 @@ if WAYLAND:
                             gy - self.hotspot[1])
 
 
+WARP_NAME = "midscroll-warp"
+
+
+def make_warp_flat():
+    """Give the daemon's warp pointer a flat, speed 0 profile in KWin.
+
+    The daemon snaps the real pointer onto the ghost through that device;
+    with acceleration on it would overshoot. KWin remembers the setting by
+    device name, so this only has to win once, but it is cheap to repeat.
+    """
+    if not WAYLAND:
+        return
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        names = bus.call_sync(
+            "org.kde.KWin", "/org/kde/KWin/InputDevice",
+            "org.kde.KWin.InputDeviceManager", "ListPointers", None,
+            GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 500,
+            None).unpack()[0]
+        for sys_name in names:
+            path = "/org/kde/KWin/InputDevice/" + sys_name
+            props = Gio.DBusProxy.new_sync(
+                bus, Gio.DBusProxyFlags.NONE, None, "org.kde.KWin", path,
+                "org.freedesktop.DBus.Properties", None)
+            name = props.call_sync(
+                "Get", GLib.Variant("(ss)", ("org.kde.KWin.InputDevice",
+                                             "name")),
+                Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
+            if name != WARP_NAME:
+                continue
+            for prop, value in (("pointerAccelerationProfileFlat",
+                                 GLib.Variant("b", True)),
+                                ("pointerAcceleration",
+                                 GLib.Variant("d", 0.0))):
+                props.call_sync(
+                    "Set", GLib.Variant("(ssv)", ("org.kde.KWin.InputDevice",
+                                                  prop, value)),
+                    Gio.DBusCallFlags.NONE, 500, None)
+    except GLib.Error as err:
+        log.debug("warp pointer profile: %s", err.message)
+
+
 def overflow_uid():
     """The uid the kernel shows for an owner outside our user namespace."""
     try:
@@ -591,6 +633,9 @@ def socket_is_trustworthy(path=SOCK_PATH):
 def handle_line(overlay, text):
     """One line from the daemon: "1", "0" or "pos <dx> <dy>"."""
     if text == "1":
+        if not getattr(overlay, "warp_checked", False):
+            overlay.warp_checked = True
+            make_warp_flat()
         overlay.set_active(True)
     elif text == "0":
         overlay.set_active(False)

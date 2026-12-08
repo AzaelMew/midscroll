@@ -603,14 +603,47 @@ def _clamp(v):
     return math.copysign(min(abs(v), MAX_DRAG_PX), v)
 
 
-def _snap_cursor(ui, dx, dy):
-    """Replay accumulated drag offset without diagonal acceleration coupling.
+WARP_NAME = "midscroll-warp"
+_warp = None
 
-    Pointer acceleration can treat a simultaneous X/Y report as a faster
-    diagonal vector than either axis alone. Emit the axes in separate reports
-    so the final position follows the independently tracked ghost offsets.
+
+def _warp_device():
+    """A pointer used only to put the cursor where the ghost was.
+
+    The mirror carries the mouse's own acceleration, which turns one big
+    snap into a jump far past the ghost. This device moves 1:1: KDE keeps
+    its flat, speed 0 profile under this name (midscroll-overlay sets it),
+    so a snap lands on the ghost's pixel. Without BTN_MIDDLE it is never
+    grabbed as a mouse.
+    """
+    global _warp
+    if _warp is None:
+        try:
+            _warp = UInput({e.EV_KEY: [e.BTN_LEFT],
+                            e.EV_REL: [e.REL_X, e.REL_Y]},
+                           name=WARP_NAME, vendor=1, product=1,
+                           phys=PHYS_MARKER)
+        except OSError as err:
+            log.warning("cannot open the warp pointer: %s", err)
+            return None
+    return _warp
+
+
+def _snap_cursor(ui, dx, dy):
+    """Move the pointer by the ghost's offset, through the 1:1 warp device.
+
+    Falls back to the mirror, one axis per report so acceleration doesn't
+    couple them, when the warp device can't be opened.
     """
     x, y = int(dx), int(dy)
+    warp = _warp_device()
+    if warp is not None:
+        if x:
+            warp.write(e.EV_REL, e.REL_X, x)
+        if y:
+            warp.write(e.EV_REL, e.REL_Y, y)
+        warp.syn()
+        return
     if x:
         ui.write(e.EV_REL, e.REL_X, x)
         ui.syn()
@@ -1194,6 +1227,10 @@ async def main():
         log.warning("uinput phys marker did not round-trip; relying on "
                     "device-path tracking to skip our own mirrors")
     tick_task = asyncio.create_task(ticker(states, notifier, focus))
+    # Opened now, so KWin has it set up before the first snap needs it.
+    warp = _warp_device()
+    if warp is not None and warp.device is not None:
+        our_paths.add(warp.device.path)
     log.info("running")
     try:
         while True:
