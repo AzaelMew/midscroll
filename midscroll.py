@@ -799,14 +799,19 @@ class PointerAccel:
         return nx * factor, ny * factor
 
 
-# Keyboards whose Meta state a middle press checks, refreshed now and then.
+# Keyboards whose modifier state a middle press checks, refreshed now and
+# then.
 # Each check opens the node, asks the kernel which keys are down right now
 # (EVIOCGKEY, one snapshot) and closes it: no key events are ever read.
 _KEYBOARDS = {"paths": [], "at": -1e9}
 KEYBOARD_RESCAN_SEC = 10.0
 _KEY_BYTES = e.KEY_MAX // 8 + 1
 _EVIOCGKEY = (2 << 30) | (_KEY_BYTES << 16) | (ord("E") << 8) | 0x18
-META_KEYS = (e.KEY_LEFTMETA, e.KEY_RIGHTMETA)
+# Any of these held makes a middle press a normal click: only a bare
+# middle click autoscrolls.
+MODIFIER_KEYS = (e.KEY_LEFTSHIFT, e.KEY_RIGHTSHIFT, e.KEY_LEFTCTRL,
+                 e.KEY_RIGHTCTRL, e.KEY_LEFTALT, e.KEY_RIGHTALT,
+                 e.KEY_LEFTMETA, e.KEY_RIGHTMETA)
 
 
 def _keyboard_paths():
@@ -821,7 +826,8 @@ def _keyboard_paths():
             continue
         try:
             if (PHYS_MARKER not in (dev.phys or "")
-                    and e.KEY_LEFTMETA in dev.capabilities().get(e.EV_KEY, ())):
+                    and any(k in dev.capabilities().get(e.EV_KEY, ())
+                            for k in MODIFIER_KEYS)):
                 found.append(path)
         except OSError:
             pass
@@ -831,8 +837,8 @@ def _keyboard_paths():
     return found
 
 
-def _meta_held():
-    """Whether Meta is down on any keyboard right now (KWin's modifier)."""
+def _modifier_held():
+    """Whether Shift, Ctrl, Alt or Meta is down on any keyboard right now."""
     import fcntl
     buf = bytearray(_KEY_BYTES)
     for path in _keyboard_paths():
@@ -847,7 +853,7 @@ def _meta_held():
             continue
         finally:
             os.close(fd)
-        if any(buf[k // 8] & (1 << (k % 8)) for k in META_KEYS):
+        if any(buf[k // 8] & (1 << (k % 8)) for k in MODIFIER_KEYS):
             return True
     return False
 
@@ -1087,7 +1093,7 @@ def _toggle_key(ev, st, ui, focus, notifier=None):
     # Idle: only the middle button starts autoscroll.
     if code == e.BTN_MIDDLE:
         if ev.value == 1:
-            if focus.blocked or _meta_held():
+            if focus.blocked or _modifier_held():
                 st.passthrough = True
                 ui.write(e.EV_KEY, e.BTN_MIDDLE, 1)
                 ui.syn()
@@ -1154,10 +1160,10 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                 # An unrelated button while idle: fall through and forward it.
             elif ev.type == e.EV_KEY and ev.code == e.BTN_MIDDLE:
                 if ev.value == 1:
-                    if focus.blocked or _meta_held():
-                        # A blacklisted app owns middle-drag, or Meta is
-                        # down for a KWin shortcut; pass the button
-                        # straight through, held state and all.
+                    if focus.blocked or _modifier_held():
+                        # A blacklisted app owns middle-drag, or a modifier
+                        # is down (a shortcut, Ctrl+click, ...); pass the
+                        # button straight through, held state and all.
                         st.passthrough = True
                         log.debug("middle press passed through (%r focused)",
                                   next(iter(focus.by_client.values()), ""))

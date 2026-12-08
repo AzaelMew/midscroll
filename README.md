@@ -11,6 +11,9 @@ Windows-style middle-button drag autoscroll for Linux.
 >   (all-scroll, then ns-resize or ew-resize), like Chromium's autoscroll.
 > - `SHOW_BADGE`: turn the anchor badge off.
 > - Each scroll locks to the first axis it moves on (up/down or left/right).
+> - Only a bare middle click autoscrolls: with Shift, Ctrl, Alt or Meta held
+>   it goes straight through (one EVIOCGKEY snapshot at the press, no key
+>   events read).
 > - The ghost moves through your mouse's own libinput acceleration (read
 >   from KWin per device), and stops at the screen edge, so it tracks like
 >   the real cursor.
