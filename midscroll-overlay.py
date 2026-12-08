@@ -239,14 +239,59 @@ def active_window_class():
         return ""
 
 
+def pointer_accels():
+    """Each KWin pointer's acceleration: {name: (adaptive, speed)}.
+
+    The daemon draws the ghost through the same curve, so it moves like
+    the cursor. Empty off Wayland KDE, where it falls back to 1:1.
+    """
+    if not WAYLAND:
+        return {}
+    out = {}
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        names = bus.call_sync(
+            "org.kde.KWin", "/org/kde/KWin/InputDevice",
+            "org.kde.KWin.InputDeviceManager", "ListPointers", None,
+            GLib.VariantType.new("(as)"), Gio.DBusCallFlags.NONE, 500,
+            None).unpack()[0]
+        for sys_name in names:
+            props = bus.call_sync(
+                "org.kde.KWin", "/org/kde/KWin/InputDevice/" + sys_name,
+                "org.freedesktop.DBus.Properties", "GetAll",
+                GLib.Variant("(s)", ("org.kde.KWin.InputDevice",)),
+                GLib.VariantType.new("(a{sv})"), Gio.DBusCallFlags.NONE,
+                500, None).unpack()[0]
+            name = props.get("name", "")
+            if not name or name == WARP_NAME:
+                continue
+            out[name] = (bool(props.get("pointerAccelerationProfileAdaptive")),
+                         float(props.get("pointerAcceleration", 0.0)))
+    except (GLib.Error, TypeError, ValueError) as err:
+        log.debug("pointer acceleration: %s", err)
+    return out
+
+
 def report_focus(sock, stop):
-    """Push focus changes to the daemon until the connection dies."""
+    """Push focus and pointer acceleration changes to the daemon."""
+    sent_accel = {}
     if not FOCUS_TOOL:
         log.warning("%s not found; app blacklist will be inactive",
                     "kdotool" if WAYLAND else "xprop")
-        return
     last = None
     while not stop.is_set():
+        for name, value in pointer_accels().items():
+            if sent_accel.get(name) == value:
+                continue
+            sent_accel[name] = value
+            try:
+                sock.sendall(("accel %d %r %s\n" % (value[0], value[1], name))
+                             .encode("utf-8", "replace"))
+            except OSError:
+                return
+        if not FOCUS_TOOL:
+            stop.wait(FOCUS_POLL_SEC)
+            continue
         cls = active_window_class()
         if cls != last:
             last = cls

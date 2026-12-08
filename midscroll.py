@@ -462,6 +462,9 @@ class Notifier:
                 text = line.decode("utf-8", "replace").strip()
                 if text.startswith("focus "):
                     self.focus.update(client, text[len("focus "):])
+                elif (text.startswith("accel ")
+                      and _uid_is_active(client.uid)):
+                    _set_pointer_accel(text[len("accel "):])
         except (OSError, ConnectionError, ValueError):
             pass  # ValueError: line over SOCK_LIMIT, drop the peer
         finally:
@@ -675,6 +678,99 @@ def _anchors_toggle():
     return GHOST_CURSOR and SCROLL_CURSOR
 
 
+# Each mouse's KDE acceleration, by device name, as midscroll-overlay
+# reports it: name -> (adaptive, speed). The daemon can't read the user's
+# config itself, and the mirror carries the mouse's name, so KWin applies
+# the same settings to it.
+POINTER_ACCEL = {}
+MAX_ACCEL_NAMES = 32
+
+
+def _set_pointer_accel(text):
+    """Parse an "accel <adaptive 0|1> <speed> <name>" line from a helper."""
+    parts = text.split(" ", 2)
+    if len(parts) != 3 or parts[0] not in ("0", "1"):
+        return
+    try:
+        speed = max(-1.0, min(1.0, float(parts[1])))
+    except ValueError:
+        return
+    if not math.isfinite(speed):
+        return
+    name = "".join(c for c in parts[2] if c.isprintable())[:MAX_FOCUS_LEN]
+    if name not in POINTER_ACCEL and len(POINTER_ACCEL) >= MAX_ACCEL_NAMES:
+        return
+    POINTER_ACCEL[name] = (parts[0] == "1", speed)
+
+
+def _udev_dpi(dev):
+    """The mouse's MOUSE_DPI from hwdb, as libinput reads it, else 1000."""
+    try:
+        minor = os.minor(os.stat(dev.path).st_rdev)
+        with open(f"/run/udev/data/c13:{minor}") as f:
+            for line in f:
+                if line.startswith("E:MOUSE_DPI="):
+                    entries = line.strip().split("=", 1)[1].split()
+                    pick = next((x for x in entries if x.startswith("*")),
+                                entries[0] if entries else "")
+                    return max(1, int(pick.lstrip("*").split("@")[0]))
+    except (OSError, ValueError, IndexError, AttributeError):
+        pass
+    return 1000
+
+
+class PointerAccel:
+    """libinput 1.32's pointer acceleration, so the ghost moves like the cursor.
+
+    A port of filter-mouse.c (the adaptive profile) and the two-tracker
+    velocity in filter.c, which is what a mouse without velocity averaging
+    gets; the flat profile is a constant factor. Fed every motion frame of
+    one mouse, scrolling or not, so its velocity history matches libinput's.
+    """
+
+    MOTION_TIMEOUT_US = 1_000_000
+
+    def __init__(self, dev):
+        self.name = dev.name
+        self.dpi = _udev_dpi(dev)
+        self.last_time = None   # us of the previous motion frame
+        self.last_velocity = 0.0
+
+    def _profile(self, speed_in, speed):
+        """pointer_accel_profile_linear, velocities in units/us."""
+        threshold = max(0.0004 - 0.00025 * speed, 0.0002)
+        max_accel = 2.0 + 1.5 * speed
+        incline = 1.1 + 0.75 * speed
+        ms = speed_in * 1000.0
+        if ms < 0.07:
+            factor = 10 * ms + 0.3
+        elif speed_in < threshold:
+            factor = 1.0
+        else:
+            factor = incline * (speed_in - threshold) * 1000.0 + 1
+        return min(max_accel, factor)
+
+    def apply(self, dx, dy, t_us):
+        """Accelerated (dx, dy) in screen pixels for one motion frame."""
+        adaptive, speed = POINTER_ACCEL.get(self.name, (False, 0.0))
+        nx = dx * 1000.0 / self.dpi
+        ny = dy * 1000.0 / self.dpi
+        last, self.last_time = self.last_time, t_us
+        if not adaptive:
+            return nx * (1.0 + speed), ny * (1.0 + speed)
+        if last is None or t_us - last > self.MOTION_TIMEOUT_US:
+            tdelta = self.MOTION_TIMEOUT_US + 1
+        else:
+            tdelta = max(t_us - last, 0) + 1
+        velocity = math.hypot(nx, ny) / tdelta
+        factor = (self._profile(velocity, speed)
+                  + self._profile(self.last_velocity, speed)
+                  + 4.0 * self._profile((self.last_velocity + velocity) / 2,
+                                        speed)) / 6.0
+        self.last_velocity = velocity
+        return nx * factor, ny * factor
+
+
 def _lock_axis(st):
     """Pick the axis the first time the offset leaves the dead zone.
 
@@ -696,13 +792,6 @@ def _is_button(code):
     """True for a mouse button code (BTN_LEFT/RIGHT/MIDDLE/SIDE/...)."""
     return e.BTN_MOUSE <= code < e.BTN_JOYSTICK
 
-
-def _accumulate(st, ev):
-    """Fold a REL_X/REL_Y delta into the offset from the scroll origin."""
-    if ev.code == e.REL_X:
-        st.dx = _clamp(st.dx + ev.value)
-    else:
-        st.dy = _clamp(st.dy + ev.value)
 
 
 def speed_px(offset):
@@ -966,6 +1055,10 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
         our_paths.add(mirror_path)
     st = states[path] = State(ui)
     held = set()  # non-middle buttons we're currently holding down virtually
+    accel = PointerAccel(dev)
+    # This report's raw motion, and whether a scroll takes it: applied at
+    # its SYN_REPORT, through the mouse's acceleration, as libinput would.
+    frame = [0, 0, False]
     log.info("grabbed %s (%s)", dev.name, path)
     try:
         async for ev in dev.async_read_loop():
@@ -997,6 +1090,7 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                         st.release_pending = True
                 continue
             if ev.type == e.EV_REL and ev.code in (e.REL_X, e.REL_Y):
+                frame[0 if ev.code == e.REL_X else 1] += ev.value
                 if st.release_pending:
                     # Motion sharing the release report happened after the
                     # button release; it must not move past the ghost.
@@ -1011,12 +1105,8 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                     # Windows autoscroll. With the scroll cursor on, the
                     # pointer stays pinned like a hold-drag and the ghost
                     # follows the hand instead.
-                    _accumulate(st, ev)
-                    if _anchors_toggle():
-                        notifier.ghost(True)
-                        notifier.pos(st.dx * GHOST_SCALE,
-                                     st.dy * GHOST_SCALE)
-                    else:
+                    frame[2] = True
+                    if not _anchors_toggle():
                         ui.write(ev.type, ev.code, ev.value)
                     continue
                 if st.pending or st.active:
@@ -1024,12 +1114,21 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                     # anchored at the press point. Scroll events then keep
                     # hitting the original window instead of whatever the
                     # cursor would have drifted over.
-                    _accumulate(st, ev)
-                    if st.active and GHOST_CURSOR:
+                    frame[2] = True
+                    continue
+            if ev.type == e.EV_SYN and ev.code == e.SYN_REPORT and (
+                    frame[0] or frame[1]):
+                ax, ay = accel.apply(frame[0], frame[1],
+                                     ev.sec * 1_000_000 + ev.usec)
+                if frame[2] and (st.scrolling or st.pending):
+                    st.dx = _clamp(st.dx + ax)
+                    st.dy = _clamp(st.dy + ay)
+                    if GHOST_CURSOR and (st.active or (st.toggled
+                                                       and _anchors_toggle())):
                         notifier.ghost(True)
                         notifier.pos(st.dx * GHOST_SCALE,
                                      st.dy * GHOST_SCALE)
-                    continue
+                frame[:] = [0, 0, False]
             if ev.type == e.EV_SYN:
                 if ev.code == e.SYN_DROPPED:
                     _resync(ui, dev, held, st)
