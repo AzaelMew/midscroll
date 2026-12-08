@@ -569,6 +569,7 @@ class State:
         self.acc_h = 0.0
         self.notch_v = 0.0        # hi-res units accumulated toward a notch
         self.notch_h = 0.0
+        self.axis = None          # "ns" or "ew" once a scroll picks one
 
     @property
     def scrolling(self):
@@ -674,15 +675,21 @@ def _anchors_toggle():
     return GHOST_CURSOR and SCROLL_CURSOR
 
 
+def _lock_axis(st):
+    """Pick the axis the first time the offset leaves the dead zone.
+
+    The scroll then stays on it (up/down or left/right) until it ends,
+    however the hand drifts.
+    """
+    if st.axis is None and (abs(st.dx) > DEADZONE_PX
+                            or abs(st.dy) > DEADZONE_PX):
+        st.axis = "ns" if abs(st.dy) >= abs(st.dx) else "ew"
+    return st.axis
+
+
 def _shape(st):
-    """Chromium's autoscroll cursor for the current offset."""
-    out_v = abs(st.dy) > DEADZONE_PX
-    out_h = abs(st.dx) > DEADZONE_PX
-    if out_v and not out_h:
-        return "ns"
-    if out_h and not out_v:
-        return "ew"
-    return "all"
+    """The scroll cursor: 4-way until an axis is picked, then that axis."""
+    return _lock_axis(st) or "all"
 
 
 def _is_button(code):
@@ -771,8 +778,11 @@ def tick(st, dt, focus):
     to_hires = HIRES_PER_LINE / PX_PER_NOTCH
     # Drag down => wheel-down (negative REL_WHEEL); drag right => positive
     # REL_HWHEEL. Both axes at once allows diagonal panning.
-    st.acc_v += s * speed_px(st.dy) * to_hires * dt
-    st.acc_h += -s * speed_px(st.dx) * to_hires * dt
+    axis = _lock_axis(st)
+    if axis != "ew":
+        st.acc_v += s * speed_px(st.dy) * to_hires * dt
+    if axis != "ns":
+        st.acc_h += -s * speed_px(st.dx) * to_hires * dt
     wrote = False
     iv = int(st.acc_v)
     if iv:
