@@ -799,6 +799,59 @@ class PointerAccel:
         return nx * factor, ny * factor
 
 
+# Keyboards whose Meta state a middle press checks, refreshed now and then.
+# Each check opens the node, asks the kernel which keys are down right now
+# (EVIOCGKEY, one snapshot) and closes it: no key events are ever read.
+_KEYBOARDS = {"paths": [], "at": -1e9}
+KEYBOARD_RESCAN_SEC = 10.0
+_KEY_BYTES = e.KEY_MAX // 8 + 1
+_EVIOCGKEY = (2 << 30) | (_KEY_BYTES << 16) | (ord("E") << 8) | 0x18
+META_KEYS = (e.KEY_LEFTMETA, e.KEY_RIGHTMETA)
+
+
+def _keyboard_paths():
+    now = time.monotonic()
+    if now - _KEYBOARDS["at"] < KEYBOARD_RESCAN_SEC:
+        return _KEYBOARDS["paths"]
+    found = []
+    for path in list_devices():
+        try:
+            dev = InputDevice(path)
+        except OSError:
+            continue
+        try:
+            if (PHYS_MARKER not in (dev.phys or "")
+                    and e.KEY_LEFTMETA in dev.capabilities().get(e.EV_KEY, ())):
+                found.append(path)
+        except OSError:
+            pass
+        finally:
+            dev.close()
+    _KEYBOARDS.update(paths=found, at=now)
+    return found
+
+
+def _meta_held():
+    """Whether Meta is down on any keyboard right now (KWin's modifier)."""
+    import fcntl
+    buf = bytearray(_KEY_BYTES)
+    for path in _keyboard_paths():
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError:
+            _KEYBOARDS["at"] = -1e9  # a keyboard went away; rescan next time
+            continue
+        try:
+            fcntl.ioctl(fd, _EVIOCGKEY, buf)
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+        if any(buf[k // 8] & (1 << (k % 8)) for k in META_KEYS):
+            return True
+    return False
+
+
 def _lock_axis(st):
     """Pick the axis the first time the offset leaves the dead zone.
 
@@ -1034,7 +1087,7 @@ def _toggle_key(ev, st, ui, focus, notifier=None):
     # Idle: only the middle button starts autoscroll.
     if code == e.BTN_MIDDLE:
         if ev.value == 1:
-            if focus.blocked:
+            if focus.blocked or _meta_held():
                 st.passthrough = True
                 ui.write(e.EV_KEY, e.BTN_MIDDLE, 1)
                 ui.syn()
@@ -1101,9 +1154,10 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                 # An unrelated button while idle: fall through and forward it.
             elif ev.type == e.EV_KEY and ev.code == e.BTN_MIDDLE:
                 if ev.value == 1:
-                    if focus.blocked:
-                        # A blacklisted app owns middle-drag; pass the
-                        # button straight through, held state and all.
+                    if focus.blocked or _meta_held():
+                        # A blacklisted app owns middle-drag, or Meta is
+                        # down for a KWin shortcut; pass the button
+                        # straight through, held state and all.
                         st.passthrough = True
                         log.debug("middle press passed through (%r focused)",
                                   next(iter(focus.by_client.values()), ""))

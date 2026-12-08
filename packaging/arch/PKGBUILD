@@ -1,6 +1,6 @@
 pkgname=midscroll
 pkgver=1.15
-pkgrel=8
+pkgrel=9
 pkgdesc="Windows-style middle-button drag autoscroll (kernel-level, works on Wayland and X11)"
 arch=('any')
 url="https://github.com/AzaelMew/midscroll"
