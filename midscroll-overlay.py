@@ -321,7 +321,11 @@ if WAYLAND:
             self.win = Gtk.Window(application=app)
             LayerShell.init_for_window(self.win)
             LayerShell.set_layer(self.win, LayerShell.Layer.OVERLAY)
-            LayerShell.set_namespace(self.win, "midscroll")
+            # KWin types a layer surface by its namespace and animates the
+            # unknown ones like normal windows: its Scale effect slid the
+            # badge in from the middle of the monitor on every scroll.
+            # "dock" is a type no open/close effect animates.
+            LayerShell.set_namespace(self.win, "dock")
             LayerShell.set_keyboard_mode(self.win,
                                          LayerShell.KeyboardMode.NONE)
             LayerShell.set_exclusive_zone(self.win, -1)
