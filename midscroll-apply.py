@@ -50,7 +50,7 @@ FLOATS = {
     "GHOST_SCALE": True,
 }
 BOOLS = ("NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
-         "SNAP_CURSOR_ON_RELEASE")
+         "SNAP_CURSOR_ON_RELEASE", "CLICK_TO_LOCK", "SHOW_BADGE")
 DEVICES = ("EXTRA_DEVICES", "IGNORE_DEVICES")
 KEYS = tuple(FLOATS) + BOOLS + DEVICES + ("BLACKLIST",)
 
@@ -60,7 +60,7 @@ DEFAULTS = {
     "MAX_PX_PER_SEC": 30000.0, "PX_PER_NOTCH": 55.0, "MAX_DRAG_PX": 1200.0,
     "TICK_HZ": 90.0, "GHOST_SCALE": 1.0, "NATURAL": False,
     "TOGGLE_MODE": False, "DESKTOP_SCROLL": False, "GHOST_CURSOR": True,
-    "SNAP_CURSOR_ON_RELEASE": True,
+    "SNAP_CURSOR_ON_RELEASE": True, "CLICK_TO_LOCK": False, "SHOW_BADGE": True,
     "BLACKLIST": "freecad, orcaslicer, minecraft",
     "EXTRA_DEVICES": "", "IGNORE_DEVICES": "",
 }
@@ -84,6 +84,13 @@ NATURAL = {NATURAL}           # true = inverted / touchscreen-style direction
 # Click the middle button once to start autoscroll and again (or any click)
 # to stop, Windows-Explorer style, instead of holding it and dragging.
 TOGGLE_MODE = {TOGGLE_MODE}
+
+# With TOGGLE_MODE off: hold and drag scrolls until you let go, and a plain
+# middle click locks autoscroll on until the next click.
+CLICK_TO_LOCK = {CLICK_TO_LOCK}
+
+# Draw the autoscroll badge at the anchor while scrolling.
+SHOW_BADGE = {SHOW_BADGE}
 
 # Autoscroll over the desktop and panels too. Off by default, so a middle-drag
 # on the desktop/taskbar (plasmashell, xfdesktop, waybar, ...) is left alone.
@@ -226,6 +233,8 @@ def main(argv):
         DESKTOP_SCROLL="true" if values["DESKTOP_SCROLL"] else "false",
         GHOST_CURSOR="true" if values["GHOST_CURSOR"] else "false",
         SNAP_CURSOR_ON_RELEASE="true" if values["SNAP_CURSOR_ON_RELEASE"] else "false",
+        CLICK_TO_LOCK="true" if values["CLICK_TO_LOCK"] else "false",
+        SHOW_BADGE="true" if values["SHOW_BADGE"] else "false",
         BLACKLIST=values["BLACKLIST"],
         EXTRA_DEVICES=values["EXTRA_DEVICES"],
         IGNORE_DEVICES=values["IGNORE_DEVICES"],

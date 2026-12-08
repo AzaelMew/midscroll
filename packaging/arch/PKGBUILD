@@ -1,6 +1,6 @@
 pkgname=midscroll
 pkgver=1.15
-pkgrel=1
+pkgrel=2
 pkgdesc="Windows-style middle-button drag autoscroll (kernel-level, works on Wayland and X11)"
 arch=('any')
 url="https://github.com/gnhen/midscroll"
@@ -10,6 +10,7 @@ depends=('python' 'python-evdev' 'python-gobject' 'python-cairo' 'gtk4'
 optdepends=('kdotool: autoscroll cursor and Wayland focus detection (AUR)'
             'xorg-xprop: focus detection on X11 (app blacklist)')
 install=midscroll.install
+backup=('etc/midscroll.conf')
 source=()
 
 package() {

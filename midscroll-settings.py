@@ -54,6 +54,11 @@ BOOLS = [
     ("TOGGLE_MODE", "Toggle mode",
      "Click the middle button to start autoscroll and again to stop, "
      "instead of holding and dragging."),
+    ("CLICK_TO_LOCK", "Click to lock",
+     "With toggle mode off: hold and drag scrolls until you let go, and a "
+     "plain middle click locks autoscroll on until the next click."),
+    ("SHOW_BADGE", "Autoscroll badge",
+     "Draw the autoscroll badge at the anchor point while scrolling."),
     ("NATURAL", "Natural scrolling", "Invert the scroll direction."),
     ("GHOST_CURSOR", "Ghost cursor",
      "While you drag, draw a cursor that follows your hand from the "
@@ -72,7 +77,7 @@ DEFAULTS = {
     "MAX_PX_PER_SEC": 30000.0, "PX_PER_NOTCH": 55.0, "MAX_DRAG_PX": 1200.0,
     "TICK_HZ": 90.0, "GHOST_SCALE": 1.0, "NATURAL": False,
     "TOGGLE_MODE": False, "DESKTOP_SCROLL": False, "GHOST_CURSOR": True,
-    "SNAP_CURSOR_ON_RELEASE": True,
+    "SNAP_CURSOR_ON_RELEASE": True, "CLICK_TO_LOCK": False, "SHOW_BADGE": True,
     "BLACKLIST": "freecad, orcaslicer, minecraft",
     "EXTRA_DEVICES": "", "IGNORE_DEVICES": "",
     # Not settable here: only a root edit of the config turns it on.

@@ -30,6 +30,10 @@ MAX_DRAG_PX = 1200.0      # cap on effective drag distance (~screen height)
 TICK_HZ = 90.0            # scroll event rate (higher = smoother)
 NATURAL = False           # True inverts scroll direction
 TOGGLE_MODE = False       # True: click to start/stop instead of hold-and-drag
+CLICK_TO_LOCK = False     # True (with TOGGLE_MODE off): hold-and-drag scrolls
+                          #   until release, a plain middle click locks
+                          #   autoscroll on until the next click
+SHOW_BADGE = True         # False: the helper draws nothing while scrolling
 DESKTOP_SCROLL = False    # True: also autoscroll over the desktop and panels
 GHOST_CURSOR = True       # True: helper draws a cursor at the dragged point
 GHOST_SCALE = 1.0         # ghost travel per unit of mouse motion
@@ -89,7 +93,8 @@ WRITE_DROP_BYTES = 65536   # disconnect a client this far behind
 FLOAT_KEYS = {"DEADZONE_PX", "TICK_HZ", "SPEED_MULT", "SPEED_EXP",
               "MAX_PX_PER_SEC", "PX_PER_NOTCH", "MAX_DRAG_PX", "GHOST_SCALE"}
 BOOL_KEYS = {"NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
-             "SNAP_CURSOR_ON_RELEASE", "ALLOW_KEYBOARDS"}
+             "SNAP_CURSOR_ON_RELEASE", "ALLOW_KEYBOARDS", "CLICK_TO_LOCK",
+             "SHOW_BADGE"}
 DEVICE_KEYS = {"EXTRA_DEVICES", "IGNORE_DEVICES"}
 # Zero would divide by zero (TICK_HZ, PX_PER_NOTCH) or make the daemon
 # silently never scroll; only the dead zone may be zero.
@@ -604,6 +609,9 @@ def _snap_cursor(ui, dx, dy):
 def _finish_release(st, ui, notifier):
     """Finish a middle release after its evdev report is complete."""
     was_click, dx, dy = st.release()
+    # A drag released before the ticker promoted it is still a drag.
+    was_click = (was_click and abs(dx) <= DEADZONE_PX
+                 and abs(dy) <= DEADZONE_PX)
     if SNAP_CURSOR_ON_RELEASE:
         sx = int(dx * GHOST_SCALE)
         sy = int(dy * GHOST_SCALE)
@@ -657,7 +665,8 @@ async def ticker(states, notifier, focus):
                 tick(st, dt, focus)
             except Exception as err:  # one bad tick must not kill the loop
                 log.error("tick error: %r", err)
-        notifier.set(any(st.scrolling for st in states.values()))
+        notifier.set(SHOW_BADGE
+                     and any(st.scrolling for st in states.values()))
         if now - last_beat >= 1.0:
             last_beat = now
             notifier.heartbeat()
@@ -879,7 +888,12 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
     log.info("grabbed %s (%s)", dev.name, path)
     try:
         async for ev in dev.async_read_loop():
-            if TOGGLE_MODE and ev.type == e.EV_KEY and _is_button(ev.code):
+            # CLICK_TO_LOCK runs a locked scroll (and the click that stops
+            # it) through the toggle handler; idle clicks take the hold path.
+            locked = (CLICK_TO_LOCK
+                      and (st.toggled or st.eat_release is not None))
+            if ((TOGGLE_MODE or locked)
+                    and ev.type == e.EV_KEY and _is_button(ev.code)):
                 if _toggle_key(ev, st, ui, focus):
                     continue
                 # An unrelated button while idle: fall through and forward it.
@@ -923,7 +937,7 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                     # hitting the original window instead of whatever the
                     # cursor would have drifted over.
                     _accumulate(st, ev)
-                    if st.active:
+                    if st.active and GHOST_CURSOR:
                         notifier.ghost(True)
                         notifier.pos(st.dx * GHOST_SCALE,
                                      st.dy * GHOST_SCALE)
@@ -933,7 +947,12 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                     _resync(ui, dev, held, st)
                 elif st.release_pending:
                     was_click = _finish_release(st, ui, notifier)
-                    if was_click:
+                    if was_click and CLICK_TO_LOCK:
+                        # A click that never left the dead zone locks
+                        # autoscroll on; the next click stops it.
+                        st.begin_toggle()
+                        log.debug("click lock scroll started")
+                    elif was_click:
                         ui.write(e.EV_KEY, e.BTN_MIDDLE, 1)
                         ui.syn()
                         ui.write(e.EV_KEY, e.BTN_MIDDLE, 0)
