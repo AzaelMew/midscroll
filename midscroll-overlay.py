@@ -557,9 +557,37 @@ if WAYLAND:
                 log.warning("bad kdotool output: %r", out)
                 return
             self._anchor_at(int(mx.group(1)), int(my.group(1)))
+            self._send_bounds()
             self._layout()
             self.win.set_visible(True)
             self._make_click_through()
+
+        def _desktop(self):
+            """The bounding box of every monitor, as (x0, y0, x1, y1)."""
+            monitors = Gdk.Display.get_default().get_monitors()
+            boxes = []
+            for i in range(monitors.get_n_items()):
+                geo = monitors.get_item(i).get_geometry()
+                boxes.append((geo.x, geo.y, geo.x + geo.width - 1,
+                              geo.y + geo.height - 1))
+            if not boxes:
+                return None
+            return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                    max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+        def _send_bounds(self):
+            """Tell the daemon how far the ghost can go from the anchor."""
+            box = self._desktop()
+            sock = getattr(self, "sock", None)
+            if box is None or sock is None or self.anchor is None:
+                return
+            ax, ay = self.anchor
+            line = "bounds %d %d %d %d\n" % (box[0] - ax, box[2] - ax,
+                                             box[1] - ay, box[3] - ay)
+            try:
+                sock.sendall(line.encode())
+            except OSError:
+                pass
 
         def _anchor_at(self, x, y):
             self.anchor = (x, y)
@@ -583,6 +611,11 @@ if WAYLAND:
                 return
             ax, ay = self.anchor
             gx, gy = ax + self.offset[0], ay + self.offset[1]
+            box = self._desktop()
+            if box is not None:
+                # Where the real cursor would stop: never past the edge.
+                gx = min(max(gx, box[0]), box[2])
+                gy = min(max(gy, box[1]), box[3])
             if self.geo is not None:
                 if not (self.geo.x <= gx < self.geo.x + self.geo.width
                         and self.geo.y <= gy < self.geo.y + self.geo.height):
@@ -724,6 +757,8 @@ def watch_socket(overlay):
             complained = False
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 s.connect(SOCK_PATH)
+                if overlay:
+                    overlay.sock = s
                 threading.Thread(target=report_focus, args=(s, stop),
                                  daemon=True).start()
                 for line in s.makefile("r"):

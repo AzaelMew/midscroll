@@ -465,6 +465,9 @@ class Notifier:
                 elif (text.startswith("accel ")
                       and _uid_is_active(client.uid)):
                     _set_pointer_accel(text[len("accel "):])
+                elif (text.startswith("bounds ")
+                      and _uid_is_active(client.uid)):
+                    _set_screen_bounds(text[len("bounds "):])
         except (OSError, ConnectionError, ValueError):
             pass  # ValueError: line over SOCK_LIMIT, drop the peer
         finally:
@@ -505,6 +508,8 @@ class Notifier:
         self.msg = msg
         self.last_pos = None  # each drag re-sends its position
         self.last_shape = None
+        global SCREEN_BOUNDS
+        SCREEN_BOUNDS = None  # the next anchor's screen is reported anew
         if active:
             # Re-checked per drag: sessions switch while we run.
             self.active_uids = frozenset(
@@ -684,6 +689,29 @@ def _anchors_toggle():
 # the same settings to it.
 POINTER_ACCEL = {}
 MAX_ACCEL_NAMES = 32
+# The screen around this scroll's anchor, as offsets (min x, max x, min y,
+# max y) the overlay reports once it knows the anchor. The ghost and the
+# snap stop at the screen edge, as the real cursor would. None until then.
+SCREEN_BOUNDS = None
+MAX_BOUND_PX = 100000
+
+
+def _set_screen_bounds(text):
+    """Parse a "bounds <min x> <max x> <min y> <max y>" line."""
+    global SCREEN_BOUNDS
+    try:
+        x0, x1, y0, y1 = (int(v) for v in text.split())
+    except ValueError:
+        return
+    if (all(abs(v) <= MAX_BOUND_PX for v in (x0, x1, y0, y1))
+            and x0 <= 0 <= x1 and y0 <= 0 <= y1):
+        SCREEN_BOUNDS = (x0, x1, y0, y1)
+
+
+def _in_bounds(v, lo, hi):
+    """Clamp a ghost offset (in drag units) to screen offsets lo..hi."""
+    scale = GHOST_SCALE or 1.0
+    return min(max(v, lo / scale), hi / scale)
 
 
 def _set_pointer_accel(text):
@@ -1123,6 +1151,10 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
                 if frame[2] and (st.scrolling or st.pending):
                     st.dx = _clamp(st.dx + ax)
                     st.dy = _clamp(st.dy + ay)
+                    if SCREEN_BOUNDS is not None:
+                        x0, x1, y0, y1 = SCREEN_BOUNDS
+                        st.dx = _in_bounds(st.dx, x0, x1)
+                        st.dy = _in_bounds(st.dy, y0, y1)
                     if GHOST_CURSOR and (st.active or (st.toggled
                                                        and _anchors_toggle())):
                         notifier.ghost(True)
