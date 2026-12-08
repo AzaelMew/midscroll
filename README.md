@@ -21,6 +21,9 @@ Windows-style middle-button drag autoscroll for Linux.
 >   cursor lands on the ghost instead of overshooting through acceleration.
 > - The overlay uses the `dock` layer-shell namespace, so KWin doesn't play
 >   its window open/close animation on it.
+> - `RELEASE_BLACKLISTED`: while a blacklisted app has focus, the mouse is
+>   ungrabbed and goes straight to it, so games get it with no relay or added
+>   latency (`steam_app_` in `BLACKLIST` covers Proton games).
 > - The Arch package keeps `/etc/midscroll.conf` across upgrades.
 >
 > Tested on KDE Plasma 6.8 (Wayland) only.

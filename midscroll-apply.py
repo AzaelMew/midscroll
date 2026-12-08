@@ -51,7 +51,7 @@ FLOATS = {
 }
 BOOLS = ("NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
          "SNAP_CURSOR_ON_RELEASE", "CLICK_TO_LOCK", "SHOW_BADGE",
-         "SCROLL_CURSOR")
+         "SCROLL_CURSOR", "RELEASE_BLACKLISTED")
 DEVICES = ("EXTRA_DEVICES", "IGNORE_DEVICES")
 KEYS = tuple(FLOATS) + BOOLS + DEVICES + ("BLACKLIST",)
 
@@ -62,7 +62,7 @@ DEFAULTS = {
     "TICK_HZ": 90.0, "GHOST_SCALE": 1.0, "NATURAL": False,
     "TOGGLE_MODE": False, "DESKTOP_SCROLL": False, "GHOST_CURSOR": True,
     "SNAP_CURSOR_ON_RELEASE": True, "CLICK_TO_LOCK": False, "SHOW_BADGE": True,
-    "SCROLL_CURSOR": False,
+    "SCROLL_CURSOR": False, "RELEASE_BLACKLISTED": True,
     "BLACKLIST": "freecad, orcaslicer, minecraft",
     "EXTRA_DEVICES": "", "IGNORE_DEVICES": "",
 }
@@ -114,6 +114,9 @@ SNAP_CURSOR_ON_RELEASE = {SNAP_CURSOR_ON_RELEASE}    # True: snap the anchored
 # window, midscroll pauses. Comma-separated, case-insensitive window-class
 # substrings; leave empty to disable.
 BLACKLIST = {BLACKLIST}
+# Hand the mouse straight to a blacklisted app while it has focus, so a game
+# gets it without midscroll relaying (or delaying) any of its events.
+RELEASE_BLACKLISTED = {RELEASE_BLACKLISTED}
 
 # Devices to use as a mouse even though midscroll doesn't detect one, and
 # devices never to use even if it does. Comma-separated; each entry is a
@@ -242,6 +245,7 @@ def main(argv):
         CLICK_TO_LOCK="true" if values["CLICK_TO_LOCK"] else "false",
         SHOW_BADGE="true" if values["SHOW_BADGE"] else "false",
         SCROLL_CURSOR="true" if values["SCROLL_CURSOR"] else "false",
+        RELEASE_BLACKLISTED="true" if values["RELEASE_BLACKLISTED"] else "false",
         BLACKLIST=values["BLACKLIST"],
         EXTRA_DEVICES=values["EXTRA_DEVICES"],
         IGNORE_DEVICES=values["IGNORE_DEVICES"],

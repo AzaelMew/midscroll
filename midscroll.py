@@ -34,6 +34,9 @@ CLICK_TO_LOCK = False     # True (with TOGGLE_MODE off): hold-and-drag scrolls
                           #   until release, a plain middle click locks
                           #   autoscroll on until the next click
 SHOW_BADGE = True         # False: no badge at the anchor while scrolling
+RELEASE_BLACKLISTED = True  # True: hand the mouse straight to a blacklisted
+                            #   app (no relay, no added latency) while it
+                            #   has focus
 SCROLL_CURSOR = False     # True: the ghost is the theme's scroll cursor
                           #   (all-scroll / ns-resize / ew-resize), like
                           #   Chromium's own autoscroll, in hold and lock
@@ -97,7 +100,7 @@ FLOAT_KEYS = {"DEADZONE_PX", "TICK_HZ", "SPEED_MULT", "SPEED_EXP",
               "MAX_PX_PER_SEC", "PX_PER_NOTCH", "MAX_DRAG_PX", "GHOST_SCALE"}
 BOOL_KEYS = {"NATURAL", "TOGGLE_MODE", "DESKTOP_SCROLL", "GHOST_CURSOR",
              "SNAP_CURSOR_ON_RELEASE", "ALLOW_KEYBOARDS", "CLICK_TO_LOCK",
-             "SHOW_BADGE", "SCROLL_CURSOR"}
+             "SHOW_BADGE", "SCROLL_CURSOR", "RELEASE_BLACKLISTED"}
 DEVICE_KEYS = {"EXTRA_DEVICES", "IGNORE_DEVICES"}
 # Zero would divide by zero (TICK_HZ, PX_PER_NOTCH) or make the daemon
 # silently never scroll; only the dead zone may be zero.
@@ -369,6 +372,17 @@ class FocusFilter:
 
     def remove(self, client):
         self.by_client.pop(client, None)
+
+    @property
+    def releases(self):
+        """Whether a blacklisted app (not a desktop shell) has focus."""
+        for client, wclass in self.by_client.items():
+            if not _uid_is_active(client.uid):
+                continue
+            c = wclass.lower()
+            if any(b in c for b in BLACKLIST):
+                return True
+        return False
 
     @property
     def blocked(self):
@@ -1112,6 +1126,56 @@ def _toggle_key(ev, st, ui, focus, notifier=None):
     return False  # other buttons while idle pass straight through
 
 
+RELEASE_POLL_SEC = 0.25
+
+
+def _idle(st, held):
+    """No button down and no scroll running: safe to hand the mouse over."""
+    return not (held or st.pending or st.active or st.toggled
+                or st.passthrough or st.release_pending
+                or st.eat_release is not None)
+
+
+async def _hand_over(dev, st, focus, accel, frame):
+    """Let a blacklisted app have the mouse itself until it loses focus.
+
+    Ungrabbing sends the mouse's events straight to the compositor, so a
+    game gets them without this daemon relaying them. Nothing is read
+    meanwhile. The mouse is grabbed back only with no button down on it,
+    so neither side is left holding a press the other never released.
+    """
+    try:
+        dev.ungrab()
+    except OSError as err:
+        log.warning("cannot release %s: %s", dev.name, err)
+        return
+    log.info("released %s while a blacklisted app has focus", dev.name)
+    while True:
+        while focus.releases:
+            await asyncio.sleep(RELEASE_POLL_SEC)
+        try:
+            if dev.active_keys():
+                await asyncio.sleep(0.02)
+                continue
+            # Drop what queued up while the compositor had the mouse.
+            while dev.read_one() is not None:
+                pass
+            dev.grab()
+            if dev.active_keys():
+                # A button went down between the check and the grab: the
+                # compositor saw its press, so let it see the release too.
+                dev.ungrab()
+                await asyncio.sleep(0.02)
+                continue
+        except OSError:
+            return  # unplugged; the read loop ends on its next read
+        break
+    st.reset()
+    frame[:] = [0, 0, False]
+    accel.last_time = None
+    log.info("grabbed %s again", dev.name)
+
+
 async def pump(path, dev, states, tasks, focus, our_paths, notifier):
     """Grab one mouse and forward its events, intercepting middle-drags."""
     # Belt to is_mouse's phys check and main's our_paths skip: never pump one
@@ -1149,6 +1213,12 @@ async def pump(path, dev, states, tasks, focus, our_paths, notifier):
     log.info("grabbed %s (%s)", dev.name, path)
     try:
         async for ev in dev.async_read_loop():
+            if (RELEASE_BLACKLISTED and ev.type == e.EV_SYN
+                    and ev.code == e.SYN_REPORT and focus.releases
+                    and _idle(st, held)):
+                ui.syn()  # finish the report already forwarded
+                await _hand_over(dev, st, focus, accel, frame)
+                continue
             # CLICK_TO_LOCK runs a locked scroll (and the click that stops
             # it) through the toggle handler; idle clicks take the hold path.
             locked = (CLICK_TO_LOCK
